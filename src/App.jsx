@@ -91,10 +91,6 @@ export default function App() {
 
   async function saveAndVerifyKey() {
     const clean = draftKey.trim();
-    if (!clean.startsWith("AIza")) {
-      setKeyError("تأكد من أن المفتاح يبدأ بـ AIza");
-      return;
-    }
     setKeyError("");
     setTestingKey(true);
     try {
