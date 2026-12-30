@@ -1,5 +1,11 @@
 import { initializeApp } from "firebase/app";
-import { getAuth, GoogleAuthProvider, signInWithPopup, signOut } from "firebase/auth";
+import {
+  getAuth,
+  GoogleAuthProvider,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut,
+} from "firebase/auth";
 
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
@@ -13,6 +19,25 @@ const firebaseConfig = {
 
 const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
-export const googleProvider = new GoogleAuthProvider();
-export const loginWithGoogle = () => signInWithPopup(auth, googleProvider);
-export const logoutUser = () => signOut(auth);
+const provider = new GoogleAuthProvider();
+
+export async function loginWithGoogle() {
+  try {
+    return await signInWithPopup(auth, provider);
+  } catch (err) {
+    const code = err?.code || "";
+    if (
+      code === "auth/popup-blocked" ||
+      code === "auth/popup-closed-by-user" ||
+      code === "auth/operation-not-supported-in-this-environment" ||
+      code === "auth/cancelled-popup-request"
+    ) {
+      return await signInWithRedirect(auth, provider);
+    }
+    throw err;
+  }
+}
+
+export async function logoutUser() {
+  await signOut(auth);
+}
