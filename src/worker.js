@@ -13,6 +13,20 @@ function jsonRes(obj, status = 200) {
   });
 }
 
+function buildSystemInstruction(mode, persona) {
+  const personaMap = {
+    default: "You are a concise, high-utility AI assistant inside zkol ai.",
+    coder: "You are a senior software engineer inside zkol ai. Always return runnable code inside fenced code blocks (```lang ... ```) with minimal filler.",
+    teacher: "You are a clear tutor inside zkol ai. Break complex topics into short steps and examples.",
+    reviewer: "You are a strict code reviewer inside zkol ai. Point out bugs, security issues, and fixes inside fenced code blocks.",
+  };
+  const base = personaMap[persona] || personaMap.default;
+  if (mode === "coding") {
+    return `${base} When asked to build a game, app, or webpage (like Flappy Bird), put the complete code inside a fenced code block (\`\`\`html ... \`\`\`).`;
+  }
+  return base;
+}
+
 async function callGemini(model, key, sys, contents) {
   const base = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
   const payload = JSON.stringify({
@@ -58,22 +72,18 @@ export default {
       }
 
       const key = String(body?.userApiKey || "").trim();
-      if (!key) return jsonRes({ error: "أدخل مفتاح API أولاً" }, 400);
+      if (!key) return jsonRes({ error: "API key is required" }, 400);
 
-      const sys =
-        body?.mode === "coding"
-          ? "أنت مهندس برمجة داخل zkol ai. اكتب كوداً نظيفاً ومباشراً، وعند طلب صفحة ويب ضعها داخل ```html ... ```."
-          : "أنت مساعد ذكي داخل zkol ai بأسلوب واضح ومختصر.";
-
+      const sys = buildSystemInstruction(body?.mode, body?.persona);
       const contents = Array.isArray(body?.messages)
         ? body.messages.map((m) => ({
             role: m.role === "model" ? "model" : "user",
-            parts: Array.isArray(m.parts) ? m.parts : [{ text: String(m.text || "") }],
+            parts: Array.isArray(m.parts) && m.parts.length ? m.parts : [{ text: String(m.text || "") }],
           }))
         : [];
 
       const list = body?.model ? [body.model, ...MODELS.filter((x) => x !== body.model)] : MODELS;
-      let lastErr = { status: 400, msg: "فشل الاتصال بـ Gemini" };
+      let lastErr = { status: 400, msg: "Gemini request failed" };
 
       for (const m of list) {
         const res = await callGemini(m, key, sys, contents);

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { onAuthStateChanged } from "firebase/auth";
 import { auth, loginWithGoogle, logoutUser } from "./firebase";
 import "./styles.css";
@@ -15,6 +15,11 @@ function Icon({ name, size = 18 }) {
   if (name === "key") return <svg {...p}><circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></svg>;
   if (name === "logout") return <svg {...p}><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>;
   if (name === "expand") return <svg {...p}><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>;
+  if (name === "attach") return <svg {...p}><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>;
+  if (name === "mic") return <svg {...p}><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>;
+  if (name === "stop") return <svg {...p}><rect x="6" y="6" width="12" height="12" rx="3"/></svg>;
+  if (name === "speaker") return <svg {...p}><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>;
+  if (name === "download") return <svg {...p}><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>;
   return <svg {...p}><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>;
 }
 
@@ -40,6 +45,20 @@ function extractHtmlPreview(text) {
   return m[1] ? m[1].trim() : m[0].trim();
 }
 
+function parseMessageBlocks(text) {
+  const regex = /```([a-zA-Z0-9_-]*)\n?([\s\S]*?)```/g;
+  const blocks = [];
+  let lastIndex = 0;
+  let match;
+  while ((match = regex.exec(text)) !== null) {
+    if (match.index > lastIndex) blocks.push({ type: "text", content: text.slice(lastIndex, match.index) });
+    blocks.push({ type: "code", lang: (match[1] || "code").trim(), content: match[2].trim() });
+    lastIndex = match.index + match[0].length;
+  }
+  if (lastIndex < text.length) blocks.push({ type: "text", content: text.slice(lastIndex) });
+  return blocks;
+}
+
 export default function App() {
   const [user, setUser] = useState(null);
   const [loadingAuth, setLoadingAuth] = useState(true);
@@ -49,14 +68,21 @@ export default function App() {
   const [testingKey, setTestingKey] = useState(false);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
   const [mode, setMode] = useState("chat");
+  const [persona, setPersona] = useState("default");
   const [model, setModel] = useState("gemini-3.5-flash-lite");
   const [threads, setThreads] = useState([{ id: "t1", title: "New chat", messages: [] }]);
   const [activeId, setActiveId] = useState("t1");
   const [prompt, setPrompt] = useState("");
+  const [attachment, setAttachment] = useState(null);
   const [busy, setBusy] = useState(false);
-  const [copiedIdx, setCopiedIdx] = useState(null);
+  const [listening, setListening] = useState(false);
+  const [copiedKey, setCopiedKey] = useState("");
   const [previewFull, setPreviewFull] = useState(false);
+
+  const abortRef = useRef(null);
+  const fileInputRef = useRef(null);
 
   useEffect(() => {
     return onAuthStateChanged(auth, (u) => {
@@ -88,6 +114,11 @@ export default function App() {
   }, [threads, user]);
 
   const activeThread = useMemo(() => threads.find((t) => t.id === activeId) || threads[0], [threads, activeId]);
+  const filteredThreads = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return threads;
+    return threads.filter((t) => t.title.toLowerCase().includes(q));
+  }, [threads, searchQuery]);
 
   const lastPreview = useMemo(() => {
     const msgs = activeThread?.messages || [];
@@ -102,10 +133,7 @@ export default function App() {
 
   async function saveAndVerifyKey() {
     const clean = draftKey.trim();
-    if (!clean) {
-      setKeyError("Enter your API key first.");
-      return;
-    }
+    if (!clean) return setKeyError("Enter your API key first.");
     setKeyError("");
     setTestingKey(true);
     try {
@@ -116,16 +144,14 @@ export default function App() {
           userApiKey: clean,
           model,
           mode: "chat",
+          persona,
           messages: [{ role: "user", parts: [{ text: "ok" }] }],
         }),
       });
       const txt = await res.text();
       let data = {};
       try { data = JSON.parse(txt); } catch {}
-      if (!res.ok) {
-        setKeyError(data?.error || `HTTP ${res.status}: ${txt.slice(0, 180) || "Failed to verify key"}`);
-        return;
-      }
+      if (!res.ok) return setKeyError(data?.error || `HTTP ${res.status}: ${txt.slice(0, 180) || "Failed to verify key"}`);
       localStorage.setItem(`zkol_key_${user.uid}`, clean);
       setApiKey(clean);
     } catch {
@@ -133,6 +159,66 @@ export default function App() {
     } finally {
       setTestingKey(false);
     }
+  }
+
+  function handleFileChange(e) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.type.startsWith("image/")) {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const dataUrl = String(reader.result || "");
+        const base64 = dataUrl.split(",")[1] || "";
+        setAttachment({ name: file.name, mimeType: file.type, base64, previewUrl: dataUrl });
+      };
+      reader.readAsDataURL(file);
+    } else {
+      const reader = new FileReader();
+      reader.onload = () => {
+        setAttachment({ name: file.name, mimeType: "text/plain", textContent: String(reader.result || "").slice(0, 8000) });
+      };
+      reader.readAsText(file);
+    }
+    e.target.value = "";
+  }
+
+  function startVoiceInput() {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) return;
+    const rec = new SR();
+    rec.lang = "en-US";
+    rec.onstart = () => setListening(true);
+    rec.onend = () => setListening(false);
+    rec.onerror = () => setListening(false);
+    rec.onresult = (ev) => {
+      const transcript = ev.results?.[0]?.[0]?.transcript || "";
+      if (transcript) setPrompt((p) => (p ? `${p} ${transcript}` : transcript));
+    };
+    rec.start();
+  }
+
+  function speakText(text) {
+    if (!("speechSynthesis" in window)) return;
+    window.speechSynthesis.cancel();
+    const clean = text.replace(/```[\s\S]*?```/g, "Code block omitted.").slice(0, 600);
+    const u = new SpeechSynthesisUtterance(clean);
+    window.speechSynthesis.speak(u);
+  }
+
+  function exportThread() {
+    const lines = [`# ${activeThread.title}\n`];
+    for (const m of activeThread.messages || []) {
+      const role = m.role === "user" ? "You" : "zkol ai";
+      const txt = m.parts?.map((p) => p.text || "").join("\n") || "";
+      lines.push(`## ${role}\n${txt}\n`);
+    }
+    const blob = new Blob([lines.join("\n")], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${activeThread.title.replace(/\s+/g, "-").toLowerCase() || "chat"}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
   }
 
   function newThread() {
@@ -155,29 +241,69 @@ export default function App() {
     });
   }
 
+  function stopGeneration() {
+    abortRef.current?.abort();
+    setBusy(false);
+  }
+
   async function sendPrompt(textOverride) {
     const text = (textOverride ?? prompt).trim();
-    if (!text || busy) return;
+    if ((!text && !attachment) || busy) return;
+
+    const parts = [];
+    if (text) parts.push({ text });
+    if (attachment?.base64) parts.push({ inlineData: { mimeType: attachment.mimeType, data: attachment.base64 } });
+    if (attachment?.textContent) parts.push({ text: `\n[Attached file: ${attachment.name}]\n${attachment.textContent}` });
+
     const baseMsgs = activeThread?.messages || [];
-    const nextMsgs = [...baseMsgs, { role: "user", parts: [{ text }] }];
-    const nextTitle = activeThread.title === "New chat" ? text.slice(0, 28) : activeThread.title;
+    const nextMsgs = [...baseMsgs, { role: "user", parts, metaName: attachment?.name, metaPreview: attachment?.previewUrl }];
+    const nextTitle = activeThread.title === "New chat" ? (text || attachment?.name || "New chat").slice(0, 28) : activeThread.title;
 
     setThreads((prev) => prev.map((t) => (t.id === activeThread.id ? { ...t, title: nextTitle, messages: nextMsgs } : t)));
     if (!textOverride) setPrompt("");
+    setAttachment(null);
     setBusy(true);
 
+    const controller = new AbortController();
+    abortRef.current = controller;
+
     try {
+      const apiMsgs = nextMsgs.map((m) => ({
+        role: m.role,
+        parts: m.parts.map((p) => (p.inlineData ? { inlineData: p.inlineData } : { text: p.text || "" })),
+      }));
+
       const res = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages: nextMsgs, userApiKey: apiKey, mode, model }),
+        signal: controller.signal,
+        body: JSON.stringify({ messages: apiMsgs, userApiKey: apiKey, mode, persona, model }),
       });
       const data = await res.json().catch(() => ({}));
       const replyText = res.ok ? data.reply : `Error (${res.status}): ${data?.error || "Request failed"}`;
+
+      const targetId = activeThread.id;
       setThreads((prev) =>
-        prev.map((t) => (t.id === activeThread.id ? { ...t, messages: [...nextMsgs, { role: "model", parts: [{ text: replyText }] }] } : t))
+        prev.map((t) => (t.id === targetId ? { ...t, messages: [...nextMsgs, { role: "model", parts: [{ text: "" }] }] } : t))
       );
+
+      let i = 0;
+      const step = Math.max(8, Math.ceil(replyText.length / 45));
+      const timer = setInterval(() => {
+        i += step;
+        const slice = replyText.slice(0, i);
+        setThreads((prev) =>
+          prev.map((t) => {
+            if (t.id !== targetId) return t;
+            const copy = [...t.messages];
+            copy[copy.length - 1] = { role: "model", parts: [{ text: slice }] };
+            return { ...t, messages: copy };
+          })
+        );
+        if (i >= replyText.length) clearInterval(timer);
+      }, 18);
     } catch (err) {
+      if (err?.name === "AbortError") return;
       setThreads((prev) =>
         prev.map((t) =>
           t.id === activeThread.id
@@ -190,10 +316,10 @@ export default function App() {
     }
   }
 
-  function copyReply(text, idx) {
+  function copyValue(text, key) {
     navigator.clipboard?.writeText(text);
-    setCopiedIdx(idx);
-    setTimeout(() => setCopiedIdx(null), 1500);
+    setCopiedKey(key);
+    setTimeout(() => setCopiedKey(""), 1500);
   }
 
   if (loadingAuth) {
@@ -261,9 +387,15 @@ export default function App() {
           <ZkolLogo className="logo-svg" />
           <strong>zkol ai</strong>
         </div>
-        <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+        <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
           <button className={`icon-btn ${mode === "chat" ? "active" : ""}`} onClick={() => setMode("chat")}><Icon name="chat" size={15} /> Chat</button>
           <button className={`icon-btn ${mode === "coding" ? "active" : ""}`} onClick={() => setMode("coding")}><Icon name="code" size={15} /> Code</button>
+          <select className="icon-btn" value={persona} onChange={(e) => setPersona(e.target.value)} aria-label="Persona">
+            <option value="default">Assistant</option>
+            <option value="coder">Coder</option>
+            <option value="teacher">Tutor</option>
+            <option value="reviewer">Reviewer</option>
+          </select>
           <select className="icon-btn" value={model} onChange={(e) => setModel(e.target.value)} aria-label="Model">
             <option value="gemini-3.5-flash-lite">3.5 Lite</option>
             <option value="gemini-3.5-flash">3.5 Flash</option>
@@ -277,7 +409,8 @@ export default function App() {
           <div className="drawer-backdrop" onClick={() => setDrawerOpen(false)} />
           <aside className="drawer">
             <button className="btn-primary" onClick={newThread}><Icon name="plus" /> New chat</button>
-            {threads.map((t) => (
+            <input className="input" style={{ height: 38, fontSize: "0.84rem" }} value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} placeholder="Search chats..." />
+            {filteredThreads.map((t) => (
               <div key={t.id} className="thread-row">
                 <button className={`thread-item ${t.id === activeThread.id ? "active" : ""}`} onClick={() => { setActiveId(t.id); setDrawerOpen(false); }}>
                   {t.title}
@@ -286,6 +419,9 @@ export default function App() {
               </div>
             ))}
             <div style={{ marginTop: "auto", display: "flex", flexDirection: "column", gap: 8 }}>
+              <button className="icon-btn" style={{ height: 42 }} onClick={exportThread}>
+                <Icon name="download" size={16} /> Export Markdown
+              </button>
               <button className="icon-btn" style={{ height: 42 }} onClick={() => { localStorage.removeItem(`zkol_key_${user.uid}`); setApiKey(""); setDrawerOpen(false); }}>
                 <Icon name="key" size={16} /> Change API Key
               </button>
@@ -303,13 +439,13 @@ export default function App() {
             <section className="hero">
               <ZkolLogo className="logo-svg" />
               <h2>Hello, {user.displayName?.split(" ")[0] || "Omar"}</h2>
-              <p className="subtitle">Active model: <code>{model}</code> — Pick a quick prompt or start typing.</p>
+              <p className="subtitle">Active model: <code>{model}</code> · Mode: <code>{persona}</code></p>
               <div className="chips">
-                <button className="chip" onClick={() => sendPrompt("List 5 practical ways to reduce React memory usage")}>
-                  <Icon name="chat" size={16} /> Optimize React performance
+                <button className="chip" onClick={() => { setMode("coding"); sendPrompt("Build a playable Flappy Bird game in a single HTML file inside ```html```"); }}>
+                  <Icon name="code" size={16} /> Flappy Bird HTML
                 </button>
-                <button className="chip" onClick={() => { setMode("coding"); sendPrompt("Build a modern dark red HTML landing page inside ```html```"); }}>
-                  <Icon name="code" size={16} /> Live HTML preview
+                <button className="chip" onClick={() => sendPrompt("List 5 practical ways to reduce React memory usage")}>
+                  <Icon name="chat" size={16} /> Optimize React
                 </button>
                 <button className="chip" onClick={() => sendPrompt("Explain REST vs WebSockets in short bullet points")}>
                   <Icon name="chat" size={16} /> REST vs WebSockets
@@ -318,15 +454,39 @@ export default function App() {
             </section>
           ) : (
             activeThread.messages.map((m, i) => {
-              const text = m.parts?.[0]?.text || "";
+              const text = m.parts?.filter((p) => p.text).map((p) => p.text).join("\n") || "";
+              const blocks = m.role === "model" ? parseMessageBlocks(text) : [{ type: "text", content: text }];
+              const hasCode = blocks.some((b) => b.type === "code");
               return (
                 <div key={i} className={`bubble ${m.role}`}>
-                  <div>{text}</div>
-                  {m.role === "model" && (
+                  {m.metaPreview && <img src={m.metaPreview} alt={m.metaName || "attachment"} className="msg-img" />}
+                  {m.metaName && !m.metaPreview && <div className="file-pill">{m.metaName}</div>}
+                  {blocks.map((b, bi) => {
+                    if (b.type === "text") return b.content ? <div key={bi}>{b.content}</div> : null;
+                    const codeKey = `code_${i}_${bi}`;
+                    return (
+                      <div key={bi} className="code-block">
+                        <div className="code-head">
+                          <span>{b.lang}</span>
+                          <button className="code-copy-corner" aria-label="Copy code" onClick={() => copyValue(b.content, codeKey)}>
+                            <Icon name={copiedKey === codeKey ? "check" : "copy"} size={13} />
+                            {copiedKey === codeKey ? "Copied" : "Copy code"}
+                          </button>
+                        </div>
+                        <pre><code>{b.content}</code></pre>
+                      </div>
+                    );
+                  })}
+                  {m.role === "model" && text && (
                     <div className="bubble-actions">
-                      <button className="icon-btn" onClick={() => copyReply(text, i)}>
-                        <Icon name={copiedIdx === i ? "check" : "copy"} size={14} />
-                        {copiedIdx === i ? "Copied" : "Copy"}
+                      {!hasCode && (
+                        <button className="icon-btn" onClick={() => copyValue(text, `msg_${i}`)}>
+                          <Icon name={copiedKey === `msg_${i}` ? "check" : "copy"} size={14} />
+                          {copiedKey === `msg_${i}` ? "Copied" : "Copy"}
+                        </button>
+                      )}
+                      <button className="icon-btn" onClick={() => speakText(text)}>
+                        <Icon name="speaker" size={14} /> Read
                       </button>
                     </div>
                   )}
@@ -352,9 +512,22 @@ export default function App() {
       </main>
 
       <div className="dock">
+        {attachment && (
+          <div className="attach-bar">
+            <span>{attachment.name}</span>
+            <button className="icon-btn" style={{ height: 28 }} onClick={() => setAttachment(null)}>Remove</button>
+          </div>
+        )}
         <form className="dock-inner" onSubmit={(e) => { e.preventDefault(); sendPrompt(); }}>
-          <textarea rows={1} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder={mode === "coding" ? "Ask for code or UI..." : "Ask zkol ai..."} />
-          <button className="send-btn" disabled={busy}><Icon name="send" size={18} /></button>
+          <input ref={fileInputRef} type="file" accept="image/*,.txt,.md,.js,.py,.html,.css,.json" style={{ display: "none" }} onChange={handleFileChange} />
+          <button type="button" className="icon-btn round" onClick={() => fileInputRef.current?.click()} aria-label="Attach"><Icon name="attach" size={16} /></button>
+          <button type="button" className={`icon-btn round ${listening ? "active" : ""}`} onClick={startVoiceInput} aria-label="Voice"><Icon name="mic" size={16} /></button>
+          <textarea rows={1} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder={mode === "coding" ? "Ask for code or a game..." : "Ask zkol ai..."} />
+          {busy ? (
+            <button type="button" className="send-btn" onClick={stopGeneration} aria-label="Stop"><Icon name="stop" size={18} /></button>
+          ) : (
+            <button className="send-btn" aria-label="Send"><Icon name="send" size={18} /></button>
+          )}
         </form>
       </div>
     </div>
