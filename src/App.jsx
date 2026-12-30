@@ -9,7 +9,7 @@ function Icon({ name, size = 18 }) {
   if (name === "plus") return <svg {...p}><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>;
   if (name === "chat") return <svg {...p}><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>;
   if (name === "code") return <svg {...p}><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>;
-  if (name === "copy") return <svg {...p}><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>;
+  if (name === "copy") return <svg {...p}><rect x="9" y="9" width="13" height="13" rx="3"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>;
   if (name === "check") return <svg {...p}><polyline points="20 6 9 17 4 12"/></svg>;
   if (name === "trash") return <svg {...p}><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>;
   if (name === "key") return <svg {...p}><circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></svg>;
@@ -23,13 +23,13 @@ function ZkolLogo({ className = "logo-svg" }) {
     <svg className={className} viewBox="0 0 64 64" fill="none" aria-hidden="true">
       <defs>
         <linearGradient id="zkolGrad" x1="0" y1="0" x2="64" y2="64">
-          <stop offset="0%" stopColor="#ff1e42" />
+          <stop offset="0%" stopColor="#ff1b42" />
           <stop offset="100%" stopColor="#ff6a3d" />
         </linearGradient>
       </defs>
-      <rect x="4" y="4" width="56" height="56" rx="18" fill="url(#zkolGrad)" fillOpacity="0.2" stroke="url(#zkolGrad)" strokeWidth="2.6" />
-      <path d="M19 22H45L21 42H45" stroke="url(#zkolGrad)" strokeWidth="4.8" strokeLinecap="round" strokeLinejoin="round" />
-      <circle cx="49" cy="17" r="4.2" fill="#ff6a3d" />
+      <circle cx="32" cy="32" r="28" fill="url(#zkolGrad)" fillOpacity="0.2" stroke="url(#zkolGrad)" strokeWidth="2.8" />
+      <path d="M20 22H44L22 42H44" stroke="url(#zkolGrad)" strokeWidth="4.8" strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx="48" cy="18" r="4" fill="#ff6a3d" />
     </svg>
   );
 }
@@ -51,7 +51,7 @@ export default function App() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [mode, setMode] = useState("chat");
   const [model, setModel] = useState("gemini-3.5-flash-lite");
-  const [threads, setThreads] = useState([{ id: "t1", title: "محادثة جديدة", messages: [] }]);
+  const [threads, setThreads] = useState([{ id: "t1", title: "New chat", messages: [] }]);
   const [activeId, setActiveId] = useState("t1");
   const [prompt, setPrompt] = useState("");
   const [busy, setBusy] = useState(false);
@@ -103,7 +103,7 @@ export default function App() {
   async function saveAndVerifyKey() {
     const clean = draftKey.trim();
     if (!clean) {
-      setKeyError("أدخل مفتاح API أولاً.");
+      setKeyError("Enter your API key first.");
       return;
     }
     setKeyError("");
@@ -119,15 +119,17 @@ export default function App() {
           messages: [{ role: "user", parts: [{ text: "ok" }] }],
         }),
       });
-      const data = await res.json().catch(() => ({}));
+      const txt = await res.text();
+      let data = {};
+      try { data = JSON.parse(txt); } catch {}
       if (!res.ok) {
-        setKeyError(data?.error || "فشل التحقق من المفتاح.");
+        setKeyError(data?.error || `HTTP ${res.status}: ${txt.slice(0, 180) || "Failed to verify key"}`);
         return;
       }
       localStorage.setItem(`zkol_key_${user.uid}`, clean);
       setApiKey(clean);
     } catch {
-      setKeyError("تعذر الاتصال بـ /api/chat.");
+      setKeyError("Could not reach /api/chat.");
     } finally {
       setTestingKey(false);
     }
@@ -135,7 +137,7 @@ export default function App() {
 
   function newThread() {
     const id = `t_${Date.now()}`;
-    setThreads((prev) => [{ id, title: "محادثة جديدة", messages: [] }, ...prev]);
+    setThreads((prev) => [{ id, title: "New chat", messages: [] }, ...prev]);
     setActiveId(id);
     setDrawerOpen(false);
   }
@@ -144,7 +146,7 @@ export default function App() {
     setThreads((prev) => {
       const next = prev.filter((t) => t.id !== id);
       if (!next.length) {
-        const fresh = [{ id: `t_${Date.now()}`, title: "محادثة جديدة", messages: [] }];
+        const fresh = [{ id: `t_${Date.now()}`, title: "New chat", messages: [] }];
         setActiveId(fresh[0].id);
         return fresh;
       }
@@ -158,7 +160,7 @@ export default function App() {
     if (!text || busy) return;
     const baseMsgs = activeThread?.messages || [];
     const nextMsgs = [...baseMsgs, { role: "user", parts: [{ text }] }];
-    const nextTitle = activeThread.title === "محادثة جديدة" ? text.slice(0, 28) : activeThread.title;
+    const nextTitle = activeThread.title === "New chat" ? text.slice(0, 28) : activeThread.title;
 
     setThreads((prev) => prev.map((t) => (t.id === activeThread.id ? { ...t, title: nextTitle, messages: nextMsgs } : t)));
     if (!textOverride) setPrompt("");
@@ -171,7 +173,7 @@ export default function App() {
         body: JSON.stringify({ messages: nextMsgs, userApiKey: apiKey, mode, model }),
       });
       const data = await res.json().catch(() => ({}));
-      const replyText = res.ok ? data.reply : `خطأ (${res.status}): ${data?.error || "فشل الطلب"}`;
+      const replyText = res.ok ? data.reply : `Error (${res.status}): ${data?.error || "Request failed"}`;
       setThreads((prev) =>
         prev.map((t) => (t.id === activeThread.id ? { ...t, messages: [...nextMsgs, { role: "model", parts: [{ text: replyText }] }] } : t))
       );
@@ -179,7 +181,7 @@ export default function App() {
       setThreads((prev) =>
         prev.map((t) =>
           t.id === activeThread.id
-            ? { ...t, messages: [...nextMsgs, { role: "model", parts: [{ text: `خطأ شبكة: ${err?.message || "تعذر الوصول"}` }] }] }
+            ? { ...t, messages: [...nextMsgs, { role: "model", parts: [{ text: `Network error: ${err?.message || "Unreachable"}` }] }] }
             : t
         )
       );
@@ -199,7 +201,7 @@ export default function App() {
       <div className="gate-screen">
         <div className="gate-card">
           <div className="logo-row"><ZkolLogo /><h1 className="title">zkol ai</h1></div>
-          <p className="subtitle">جاري التحقق من الجلسة...</p>
+          <p className="subtitle">Checking session...</p>
         </div>
       </div>
     );
@@ -210,9 +212,9 @@ export default function App() {
       <div className="gate-screen">
         <div className="gate-card">
           <div className="logo-row"><ZkolLogo /><h1 className="title">zkol ai</h1></div>
-          <p className="subtitle">مساعد ذكاء اصطناعي ومساحة برمجة بتصميم جوال أحمر داكن.</p>
+          <p className="subtitle">AI assistant and coding workspace with a dark red mobile UI.</p>
           <button className="btn-primary" style={{ width: "100%" }} onClick={loginWithGoogle}>
-            تسجيل الدخول باستخدام Google
+            Sign in with Google
           </button>
         </div>
       </div>
@@ -223,24 +225,27 @@ export default function App() {
     return (
       <div className="gate-screen">
         <div className="gate-card">
-          <div className="logo-row"><ZkolLogo /><h1 className="title">بوابة مفتاح Gemini</h1></div>
-          <p className="subtitle">الحساب: {user.email} — يدعم مفاتيح <code>AQ.</code> و <code>AIza</code>.</p>
+          <div className="logo-row"><ZkolLogo /><h1 className="title">Gemini API Gate</h1></div>
+          <p className="subtitle">Account: {user.email} — Supports <code>AQ.</code> and <code>AIza</code> keys.</p>
           <div className="guide-box">
-            <strong>كيف تجيب المفتاح؟</strong>
+            <strong>How to get your key:</strong>
             <ol>
-              <li>افتح <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">Google AI Studio</a>.</li>
-              <li>اضغط <strong>Create API key</strong> واختر مشروعك.</li>
-              <li>انسخ المفتاح والصقه هنا.</li>
+              <li>Open <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">Google AI Studio</a>.</li>
+              <li>Click <strong>Create API key</strong> and select a project.</li>
+              <li>Copy the key and paste it below.</li>
             </ol>
           </div>
-          <input className="input" type="password" value={draftKey} onChange={(e) => setDraftKey(e.target.value)} placeholder="AQ... أو AIza..." />
+          <input className="input" type="password" value={draftKey} onChange={(e) => setDraftKey(e.target.value)} placeholder="AQ... or AIza..." />
           {keyError && <div className="error-text">{keyError}</div>}
-          <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+          <div style={{ display: "flex", gap: 8, marginTop: 14, flexWrap: "wrap" }}>
             <button className="btn-primary" style={{ flex: 1 }} disabled={testingKey} onClick={saveAndVerifyKey}>
-              <Icon name="key" /> {testingKey ? "جاري التحقق..." : "تحقق وحفظ"}
+              <Icon name="key" /> {testingKey ? "Verifying..." : "Verify & Save"}
+            </button>
+            <button className="icon-btn" style={{ height: 44 }} onClick={() => { const c = draftKey.trim(); if (!c) return setKeyError("Enter your API key first."); localStorage.setItem(`zkol_key_${user.uid}`, c); setApiKey(c); }}>
+              Save
             </button>
             <button className="icon-btn" style={{ height: 44 }} onClick={logoutUser}>
-              <Icon name="logout" /> خروج
+              <Icon name="logout" /> Sign out
             </button>
           </div>
         </div>
@@ -252,14 +257,14 @@ export default function App() {
     <div className="shell">
       <header className="topbar">
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <button className="icon-btn square" onClick={() => setDrawerOpen(true)} aria-label="القائمة"><Icon name="menu" /></button>
+          <button className="icon-btn round" onClick={() => setDrawerOpen(true)} aria-label="Menu"><Icon name="menu" /></button>
           <ZkolLogo className="logo-svg" />
           <strong>zkol ai</strong>
         </div>
         <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
           <button className={`icon-btn ${mode === "chat" ? "active" : ""}`} onClick={() => setMode("chat")}><Icon name="chat" size={15} /> Chat</button>
           <button className={`icon-btn ${mode === "coding" ? "active" : ""}`} onClick={() => setMode("coding")}><Icon name="code" size={15} /> Code</button>
-          <select className="icon-btn" value={model} onChange={(e) => setModel(e.target.value)} aria-label="الموديل">
+          <select className="icon-btn" value={model} onChange={(e) => setModel(e.target.value)} aria-label="Model">
             <option value="gemini-3.5-flash-lite">3.5 Lite</option>
             <option value="gemini-3.5-flash">3.5 Flash</option>
             <option value="gemini-2.5-flash">2.5 Flash</option>
@@ -271,21 +276,21 @@ export default function App() {
         <>
           <div className="drawer-backdrop" onClick={() => setDrawerOpen(false)} />
           <aside className="drawer">
-            <button className="btn-primary" onClick={newThread}><Icon name="plus" /> محادثة جديدة</button>
+            <button className="btn-primary" onClick={newThread}><Icon name="plus" /> New chat</button>
             {threads.map((t) => (
               <div key={t.id} className="thread-row">
                 <button className={`thread-item ${t.id === activeThread.id ? "active" : ""}`} onClick={() => { setActiveId(t.id); setDrawerOpen(false); }}>
                   {t.title}
                 </button>
-                <button className="icon-btn square" onClick={() => deleteThread(t.id)} aria-label="حذف"><Icon name="trash" size={15} /></button>
+                <button className="icon-btn round" onClick={() => deleteThread(t.id)} aria-label="Delete"><Icon name="trash" size={15} /></button>
               </div>
             ))}
             <div style={{ marginTop: "auto", display: "flex", flexDirection: "column", gap: 8 }}>
-              <button className="icon-btn" style={{ height: 40 }} onClick={() => { localStorage.removeItem(`zkol_key_${user.uid}`); setApiKey(""); setDrawerOpen(false); }}>
-                <Icon name="key" size={16} /> تغيير مفتاح API
+              <button className="icon-btn" style={{ height: 42 }} onClick={() => { localStorage.removeItem(`zkol_key_${user.uid}`); setApiKey(""); setDrawerOpen(false); }}>
+                <Icon name="key" size={16} /> Change API Key
               </button>
-              <button className="icon-btn" style={{ height: 40 }} onClick={logoutUser}>
-                <Icon name="logout" size={16} /> تسجيل خروج
+              <button className="icon-btn" style={{ height: 42 }} onClick={logoutUser}>
+                <Icon name="logout" size={16} /> Sign out
               </button>
             </div>
           </aside>
@@ -297,17 +302,17 @@ export default function App() {
           {(activeThread?.messages || []).length === 0 ? (
             <section className="hero">
               <ZkolLogo className="logo-svg" />
-              <h2>مرحباً، {user.displayName?.split(" ")[0] || "عمر"}</h2>
-              <p className="subtitle">الموديل النشط: <code>{model}</code> — اختر أمراً سريعاً أو ابدأ.</p>
+              <h2>Hello, {user.displayName?.split(" ")[0] || "Omar"}</h2>
+              <p className="subtitle">Active model: <code>{model}</code> — Pick a quick prompt or start typing.</p>
               <div className="chips">
-                <button className="chip" onClick={() => sendPrompt("لخّص أفضل 5 طرق لتقليل استهلاك الذاكرة في React")}>
-                  <Icon name="chat" size={16} /> تحسين أداء React
+                <button className="chip" onClick={() => sendPrompt("List 5 practical ways to reduce React memory usage")}>
+                  <Icon name="chat" size={16} /> Optimize React performance
                 </button>
-                <button className="chip" onClick={() => { setMode("coding"); sendPrompt("اكتب صفحة HTML حديثة بثيم أحمر داكن داخل ```html```"); }}>
-                  <Icon name="code" size={16} /> معاينة صفحة HTML
+                <button className="chip" onClick={() => { setMode("coding"); sendPrompt("Build a modern dark red HTML landing page inside ```html```"); }}>
+                  <Icon name="code" size={16} /> Live HTML preview
                 </button>
-                <button className="chip" onClick={() => sendPrompt("اشرح الفرق بين REST و WebSockets بنقاط قصيرة")}>
-                  <Icon name="chat" size={16} /> REST مقابل WebSockets
+                <button className="chip" onClick={() => sendPrompt("Explain REST vs WebSockets in short bullet points")}>
+                  <Icon name="chat" size={16} /> REST vs WebSockets
                 </button>
               </div>
             </section>
@@ -321,7 +326,7 @@ export default function App() {
                     <div className="bubble-actions">
                       <button className="icon-btn" onClick={() => copyReply(text, i)}>
                         <Icon name={copiedIdx === i ? "check" : "copy"} size={14} />
-                        {copiedIdx === i ? "تم النسخ" : "نسخ"}
+                        {copiedIdx === i ? "Copied" : "Copy"}
                       </button>
                     </div>
                   )}
@@ -329,16 +334,16 @@ export default function App() {
               );
             })
           )}
-          {busy && <div className="bubble model">جاري المعالجة...</div>}
+          {busy && <div className="bubble model">Thinking...</div>}
         </div>
 
         {mode === "coding" && lastPreview && (
           <section className={`preview-card ${previewFull ? "fullscreen" : ""}`}>
             <div className="preview-head">
-              <span>معاينة حية</span>
+              <span>Live Preview</span>
               <div style={{ display: "flex", gap: 6 }}>
-                <button className="icon-btn square" onClick={() => setPreviewFull((v) => !v)} aria-label="ملء الشاشة"><Icon name="expand" size={15} /></button>
-                <button className="icon-btn" onClick={() => { setPreviewFull(false); setMode("chat"); }}>إغلاق</button>
+                <button className="icon-btn round" onClick={() => setPreviewFull((v) => !v)} aria-label="Fullscreen"><Icon name="expand" size={15} /></button>
+                <button className="icon-btn" onClick={() => { setPreviewFull(false); setMode("chat"); }}>Close</button>
               </div>
             </div>
             <iframe title="Live Preview" srcDoc={lastPreview} sandbox="allow-scripts" />
@@ -348,7 +353,7 @@ export default function App() {
 
       <div className="dock">
         <form className="dock-inner" onSubmit={(e) => { e.preventDefault(); sendPrompt(); }}>
-          <textarea rows={1} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder={mode === "coding" ? "اطلب كوداً أو واجهة..." : "اسأل zkol ai..."} />
+          <textarea rows={1} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder={mode === "coding" ? "Ask for code or UI..." : "Ask zkol ai..."} />
           <button className="send-btn" disabled={busy}><Icon name="send" size={18} /></button>
         </form>
       </div>
