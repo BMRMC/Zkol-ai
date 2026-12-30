@@ -40,16 +40,13 @@ export async function onRequestPost(context) {
 
   const isAuthKey = cleanKey.startsWith("AQ.");
 
-  async function callModel(targetModel) {
-    const url = isAuthKey
-      ? `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(targetModel)}:generateContent`
-      : `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(targetModel)}:generateContent?key=${encodeURIComponent(cleanKey)}`;
+  async function tryCall(targetModel, authMode) {
+    const baseUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(targetModel)}:generateContent`;
+    const url = authMode === "query" ? `${baseUrl}?key=${encodeURIComponent(cleanKey)}` : baseUrl;
 
     const headers = { "Content-Type": "application/json" };
-    if (isAuthKey) {
-      headers["x-goog-api-key"] = cleanKey;
-      headers["Authorization"] = `Bearer ${cleanKey}`;
-    }
+    if (authMode === "header") headers["x-goog-api-key"] = cleanKey;
+    if (authMode === "bearer") headers["Authorization"] = `Bearer ${cleanKey}`;
 
     const r = await fetch(url, {
       method: "POST",
@@ -63,24 +60,32 @@ export async function onRequestPost(context) {
     return { ok: r.ok, status: r.status, data };
   }
 
+  const authModes = isAuthKey ? ["header", "bearer", "query"] : ["query", "header"];
+
   try {
     let lastErr = { status: 400, message: "Gemini API error" };
     for (const m of candidates) {
-      const result = await callModel(m);
-      if (result.ok) {
-        const reply =
-          result.data?.candidates?.[0]?.content?.parts?.map((p) => p.text || "").join("") || "";
-        return new Response(JSON.stringify({ reply, modelUsed: m }), {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        });
+      for (const authMode of authModes) {
+        const result = await tryCall(m, authMode);
+        if (result.ok) {
+          const reply =
+            result.data?.candidates?.[0]?.content?.parts?.map((p) => p.text || "").join("") || "";
+          return new Response(JSON.stringify({ reply, modelUsed: m }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        const msg = result.data?.error?.message || `Gemini API error (${result.status})`;
+        lastErr = { status: result.status, message: msg };
+
+        const isAuthFail = result.status === 401 || result.status === 403;
+        if (!isAuthFail) break;
       }
-      const msg = result.data?.error?.message || "Gemini API error";
-      lastErr = { status: result.status, message: msg };
+      const lower = lastErr.message.toLowerCase();
       const isUnavailable =
-        msg.toLowerCase().includes("no longer available") ||
-        msg.toLowerCase().includes("not found") ||
-        result.status === 404;
+        lower.includes("no longer available") ||
+        lower.includes("not found") ||
+        lastErr.status === 404;
       if (!isUnavailable) break;
     }
     return new Response(JSON.stringify({ error: lastErr.message }), {
