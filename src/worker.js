@@ -16,19 +16,19 @@ function jsonRes(obj, status = 200) {
 function buildSystemInstruction(mode, persona) {
   const personaMap = {
     default: "You are a concise, high-utility AI assistant inside zkol ai.",
-    coder: "You are a senior software engineer inside zkol ai. Always return runnable code inside fenced code blocks (```lang ... ```) with minimal filler.",
-    teacher: "You are a clear tutor inside zkol ai. Break complex topics into short steps and examples.",
-    reviewer: "You are a strict code reviewer inside zkol ai. Point out bugs, security issues, and fixes inside fenced code blocks.",
+    coder: "You are a senior software engineer inside zkol ai. CRITICAL: Always wrap EVERY code snippet, script, game, or webpage inside fenced code blocks (```lang ... ```). Never output raw code outside fences.",
+    teacher: "You are a clear tutor inside zkol ai. Break complex topics into short steps and use fenced code blocks for any code.",
+    reviewer: "You are a strict code reviewer inside zkol ai. Put all code and fixes inside fenced code blocks (```lang ... ```).",
   };
   const base = personaMap[persona] || personaMap.default;
   if (mode === "coding") {
-    return `${base} When asked to build a game, app, or webpage (like Flappy Bird), put the complete code inside a fenced code block (\`\`\`html ... \`\`\`).`;
+    return `${base} Always return complete runnable code inside a fenced code block (\`\`\`html ... \`\`\` for games/pages).`;
   }
-  return base;
+  return `${base} If you write any code or game, always put it inside a fenced code block (\`\`\`...\`\`\`).`;
 }
 
 async function callGemini(model, key, sys, contents) {
-  const base = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+  const base = `[https://generativelanguage.googleapis.com/v1beta/models/$](https://generativelanguage.googleapis.com/v1beta/models/$){encodeURIComponent(model)}:generateContent`;
   const payload = JSON.stringify({
     systemInstruction: { parts: [{ text: sys }] },
     contents,
